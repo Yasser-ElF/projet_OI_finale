@@ -1,110 +1,94 @@
 #include <Arduino.h>
 #include <Wire.h>
 
-// Bouton d'arcade (D2) et DEL (D3)
+// Interrupteur du bouton d'arcade
 #include <Bounce2.h>
 Bounce2::Button bouton;
 
-// Encodeur M5 (I2C 0x40) : rotation = zoom
+// Encodeur M5 (I2C 0x40)
 #include <M5_Encoder.h>
 M5_Encoder monEncodeur;
 
-// OSC par le port serie (SLIP), comme dans tes projets du cours
+// Bibliothèque pour envoyer des messages OSC via le port série
 #include <MicroOscSlip.h>
 MicroOscSlip<128> monOsc(&Serial);
 
-// Chrono pour lire le joystick a intervalle regulier
+// Joystick M5 V1.1 (I2C 0x52) : lu à intervalles réguliers
 #include <Chrono.h>
 Chrono chronoJoystick;
-
-// Joystick M5 V1.1 (I2C 0x52)
 const uint8_t ADRESSE_JOYSTICK = 0x52;
-int dernierX = -1;
-int dernierY = -1;
 int dernierBoutonJoy = -1;
 
-// FONCTION APPELEE LORSQU'UN MESSAGE OSC EST RECU
+// FONCTION APPELÉE LORSQU’UN MESSAGE OSC EST REÇU
 void traiterMessageOsc(MicroOscMessage &message)
 {
-    // Unity controle la DEL avec /lumiere 1 ou /lumiere 0
+    // SI L’ADRESSE DU MESSAGE EST "/lumiere" ET QUE LE MESSAGE CONTIENT UN ARGUMENT ENTIER ("i") :
     if (message.checkOscAddressAndTypeTags("/lumiere", "i"))
     {
-        int valeur = message.nextAsInt();
-        digitalWrite(3, valeur);
+        int valeur = message.nextAsInt(); // RÉCUPÉRER L’ENTIER ("i")
+
+        digitalWrite(3, valeur); // ASSIGNER LA VALEUR A LA DEL
     }
 }
 
 void setup()
 {
-    // IMPORTANT : aucun Serial.print() dans ce programme,
-    // le port serie ne sert qu'aux messages OSC.
     Serial.begin(115200);
 
     bouton.attach(2, INPUT_PULLUP);
     bouton.setPressedState(LOW);
 
     pinMode(3, OUTPUT);
-    digitalWrite(3, LOW);
 
-    Wire.begin(); // connecteur blanc Grove
+    Wire.begin(); // Active mon I2C qui est le connecteur blanc grove
     Wire.setClock(100000);
-    monEncodeur.begin();
-    Wire.setClock(100000); // on remet la vitesse apres la librairie
+    monEncodeur.begin(); // Démarre l'encodeur
+    Wire.setClock(100000);
 }
 
 void loop()
 {
     monOsc.onOscMessageReceived(traiterMessageOsc); // ACQUISITION DES MESSAGES
 
-    // ---- Bouton d'arcade ----
+    // ---- Bouton d'arcade : événement discret ----
     bouton.update();
+
     if (bouton.pressed())
-    {
+    { // Bouton vient d’être appuyé
         monOsc.sendInt("/but0", 1);
     }
+
     if (bouton.released())
-    {
+    { // Bouton vient d’être relâché
         monOsc.sendInt("/but0", 0);
     }
 
     // ---- Encodeur ----
-    monEncodeur.update();
-    int changementEncodeur = monEncodeur.getEncoderChange();
-    if (changementEncodeur != 0)
+    monEncodeur.update();                                    // Mise à jour des valeurs de l’encodeur.
+    int changementEncodeur = monEncodeur.getEncoderChange(); // Lecture du changement depuis la dernière lecture
+
+    if (changementEncodeur != 0) // Si la valeur de l'encodeur n'est pas égale à 0
     {
         monOsc.sendInt("/enc/rot", changementEncodeur);
     }
-    if (monEncodeur.wasPressed())
-    {
-        monOsc.sendInt("/enc/but", 1);
-    }
-    if (monEncodeur.wasReleased())
-    {
-        monOsc.sendInt("/enc/but", 0);
-    }
 
-    // ---- Joystick (toutes les 20 ms, envoye seulement si ca change) ----
+    // ---- Joystick : flux continu ----
     if (chronoJoystick.hasPassed(20))
-    { // SI LE CHRONO DEPASSE 20 MILLISECONDES
-        chronoJoystick.restart(); // REPARTIR LE CHRONO
+    {                               // SI LE CHRONO DÉPASSE 20 MILLISECONDES
+        chronoJoystick.restart();   // REPARTIR LE CHRONO
 
         uint8_t recus = Wire.requestFrom(ADRESSE_JOYSTICK, (uint8_t)3);
+
         if (recus >= 3)
         {
             int x = Wire.read();
             int y = Wire.read();
             int b = Wire.read();
 
-            if (x != dernierX)
-            {
-                dernierX = x;
-                monOsc.sendInt("/joy/x", x);
-            }
-            if (y != dernierY)
-            {
-                dernierY = y;
-                monOsc.sendInt("/joy/y", y);
-            }
+            monOsc.sendInt("/joy/x", x); // ENVOYER LA VALEUR
+            monOsc.sendInt("/joy/y", y); // ENVOYER LA VALEUR
+
+            // Le bouton du joystick est un événement discret : envoyé seulement s'il change
             if (b != dernierBoutonJoy)
             {
                 dernierBoutonJoy = b;
